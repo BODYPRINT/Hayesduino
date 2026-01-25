@@ -371,11 +371,16 @@ void loop()
 		if(!modem.getIsCommandMode() && client.available() > 0)
 		{
 			//digitalWrite(DCE_RTS, HIGH);
-			inbound = client.read();
-
-			modem.write(inbound);
-			myLogFile.write(inbound);
-			Serial.write(inbound);
+			// BUFFERED READ: Read all available data at once for better throughput
+			int avail = client.available();
+			while(avail > 0)
+			{
+				inbound = client.read();
+				modem.write(inbound);
+				// myLogFile.write(inbound); // DISABLED: SD writes are slow, buffer separately if needed
+				// Serial.write(inbound); // DISABLED: Debug output kills throughput
+				avail--;
+			}
 		}  
 		else if(!modem.getIsCommandMode() && client.available() == 0)
 		{
@@ -390,7 +395,7 @@ void loop()
 	else if(modem.getIsConnected() || 
 		!modem.getIsCommandMode())
 	{
-		delay(5000);
+		delay(500); // REDUCED from 5000ms - was blocking data flow too long
 		modem.disconnect(&client);
 	}
 	else if(!modem.getIsConnected() &&

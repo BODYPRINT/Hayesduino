@@ -1588,12 +1588,12 @@ void ModemBase::processData(EthernetClient *cl, File *myLogFile)
 	//if(digitalRead(DCE_CTS) == LOW) Serial.write("::DCE_CTS is low::");
 	while(_serial->available())
 	{
-		Serial.write("::available::");
+		// Serial.write("::available::"); // DISABLED - kills throughput
 		//digitalWrite(DCE_RTS, HIGH);
 		if(_isCommandMode)
 		{
 			char inbound = toupper(_serial->read());
-			Serial.write(inbound);
+			// Serial.write(inbound); // DISABLED - debug output
 			if(_echoOn && inbound != _S2_escapeCharacter)
 			{
 				_serial->write(inbound);
@@ -1652,7 +1652,7 @@ void ModemBase::processData(EthernetClient *cl, File *myLogFile)
 				if(!_isCommandMode)
 				{
 					int result = cl->write(inbound);
-					myLogFile->write(inbound);
+					// myLogFile->write(inbound); // DISABLED: SD writes are slow
 					if(result != 1) 
 					{
 						println();
