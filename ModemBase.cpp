@@ -79,19 +79,25 @@ void ModemBase::resetCommandBuffer(bool forceReset)
 
 ModemBase::ModemBase()
 {
-	pinMode(DCE_RI , OUTPUT);
-	pinMode(DCE_RTS, OUTPUT);
-	//pinMode(DCE_RTS, INPUT);
-	pinMode(DCE_DCD, INPUT);
-	pinMode(DCE_CTS, INPUT);
-	//pinMode(DCE_CTS, OUTPUT);
-	pinMode(DCE_DTR, OUTPUT);
-	pinMode(DTE_DSR, OUTPUT);
+	// Pin directions for Arduino as DCE (modem)
+	// Note: Signal names in code are confusing - see FLOWCONTROL_FIX.md
+	
+	// OUTPUTS to computer:
+	pinMode(DCE_RI , OUTPUT);   // Pin 24 - Ring Indicator to computer
+	pinMode(DCE_RTS, OUTPUT);   // Pin 27 - Actually CTS to computer (misnamed)
+	pinMode(DCE_DCD, OUTPUT);   // Pin 25 - DCD to computer (FIXED: was INPUT)
+	pinMode(DTE_DSR, OUTPUT);   // Pin 29 - DSR to computer (not connected)
+	
+	// INPUTS from computer:
+	pinMode(DCE_CTS, INPUT_PULLUP);  // Pin 22 - Actually RTS from computer (misnamed)
+	pinMode(DCE_DTR, INPUT_PULLUP);  // Pin 23 - DTR from computer (FIXED: was OUTPUT)
 
-	digitalWrite(DCE_RI, LOW);
-	digitalWrite(DCE_CTS, HIGH);
-	digitalWrite(DTE_DSR, HIGH);
-	digitalWrite(DCE_DTR, toggleCarrier(false));
+	// Initialize outputs
+	// Note: Signals are INVERTED by level shifter, so LOW = asserted
+	digitalWrite(DCE_RI, HIGH);      // RI not asserted (inverted: HIGH = inactive)
+	digitalWrite(DCE_RTS, LOW);      // CTS asserted - computer can send (inverted: LOW = active)
+	digitalWrite(DTE_DSR, LOW);      // DSR asserted (inverted: LOW = active)
+	digitalWrite(DCE_DCD, toggleCarrier(false));  // DCD based on carrier state
 }
 
 void ModemBase::factoryReset(void)
@@ -228,7 +234,7 @@ void ModemBase::begin(                                  //Begin ModemBase Functi
 
 	setLineSpeed();                                       //Set Line Speed
 
-	digitalWrite(DCE_DTR, toggleCarrier(false));
+	digitalWrite(DCE_DCD, toggleCarrier(false));
 	digitalWrite(DCE_RTS, HIGH);
 	digitalWrite(DCE_RI, LOW);
 
@@ -331,7 +337,7 @@ void ModemBase::disconnect(EthernetClient *client)
 		onDisconnect(client);
 	}
 
-	digitalWrite(DCE_DTR, toggleCarrier(false));
+	digitalWrite(DCE_DCD, toggleCarrier(false));
 
 	//delay(5000);
 }
@@ -1574,7 +1580,7 @@ void ModemBase::connectOut()
 	}
 
 
-	digitalWrite(DCE_DTR, toggleCarrier(true));
+	digitalWrite(DCE_DCD, toggleCarrier(true));
 
 	_isConnected = true;
 	_isCommandMode = false;
