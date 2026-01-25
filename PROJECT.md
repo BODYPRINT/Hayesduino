@@ -8,7 +8,7 @@
 
 ## What Is This?
 
-A Hayes modem emulator for Arduino that bridges vintage computers (C64, Apple II, Atari 800) to the internet via Ethernet. Phil's fork of Payton Byrd's original project.
+A Hayes modem emulator for Arduino that bridges vintage computers (C64, Apple II, Atari 800) to the internet via Ethernet. Fork of Payton Byrd's original project.
 
 Features:
 - AT command emulation
@@ -35,14 +35,13 @@ Features:
 - [ ] Eventually: finish touchscreen UI
 
 ## Next Actions
-- [ ] Get gh authenticated
-- [ ] Create `fix/buffer-stability` branch
-- [ ] Remove debug output
-- [ ] Implement buffered reads
+- [x] Create `fix/buffer-stability` branch
+- [x] Remove debug output
+- [x] Implement buffered reads
 - [ ] Test incrementally
 
 ## Context / Background
-- Working with Phil's cousin Simon on this
+- Collaborative retro gaming project
 - Low latency is priority
 - Display UI code is partially done but disabled
 
@@ -50,8 +49,4 @@ Features:
 ### 2025-01-25
 - Cloned repo, analyzed code
 - Identified 5 major issues causing freezing
-- Waiting on gh auth to create fix branch
-
----
-
-*Steph's first real project with Phil! 🌟*
+- Created fix/buffer-stability branch with initial fixes
