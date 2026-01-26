@@ -25,6 +25,14 @@ License: http://hayesduino.codeplex.com/license
 
 #define STATUS_LED		 8
 
+// Flow control buffer size - must be power of 2 for efficient modulo
+#define TX_BUFFER_SIZE 256
+#define TX_BUFFER_MASK (TX_BUFFER_SIZE - 1)
+
+// Flow control thresholds
+#define RX_FLOW_STOP_THRESHOLD 48   // De-assert CTS when RX buffer > this
+#define RX_FLOW_START_THRESHOLD 16  // Re-assert CTS when RX buffer < this
+
 #ifdef __UNO__
 #define DTE_RTS  2  // Orange
 #define DCE_CTS  2
@@ -82,6 +90,23 @@ class ModemBase : public Stream
 	bool _isConnected;
 	bool _isRinging;
 	uint8_t _isDcdInverted;
+	
+	// === Hardware Flow Control ===
+	// TX buffer for flow-controlled output to computer
+	uint8_t _txBuffer[TX_BUFFER_SIZE];
+	volatile uint16_t _txHead;  // Read position (next byte to send)
+	volatile uint16_t _txTail;  // Write position (next byte to store)
+	
+	// Flow control settings
+	bool _hwFlowControl;        // true = use RTS/CTS hardware flow control
+	bool _ctsToComputerState;   // Current state of CTS we're sending to computer
+	
+	// Flow control internal methods
+	bool canSendToComputer(void);   // Check if computer's RTS allows us to send
+	int txBufferSpace(void);         // Available space in TX buffer
+	void txEnqueue(uint8_t c);       // Add byte to TX buffer (blocks if full)
+	void txDequeue(void);            // Send bytes from buffer if allowed
+	void updateCtsOutput(void);      // Update CTS based on our RX buffer state
 
 	bool _echoOn;
 	bool _verboseResponses;
@@ -170,6 +195,15 @@ S37 Command options:
 	 void processData(EthernetClient *client, File *myLogFile);
 	 
 	 void resetToDefaults(void);
+	 
+	 // Flow control public interface
+	 void serviceTxBuffer(void);     // Call from main loop to drain TX buffer
+	 void setHwFlowControl(bool enabled);
+	 bool getHwFlowControl(void);
+	 void flushTxBuffer(void);       // Force flush with timeout
+	 
+	 // Bulk write override for efficiency
+	 virtual size_t write(const uint8_t *buffer, size_t size);
 
 	 using Print::write;
 };

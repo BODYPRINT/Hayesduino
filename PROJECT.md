@@ -38,7 +38,9 @@ Features:
 - [x] Create `fix/buffer-stability` branch
 - [x] Remove debug output
 - [x] Implement buffered reads
-- [ ] Test incrementally
+- [x] Implement hardware flow control (RTS/CTS)
+- [ ] Test flow control with high-speed transfers
+- [ ] Test Knights of the Sky game
 
 ## Context / Background
 - Collaborative retro gaming project
@@ -46,7 +48,26 @@ Features:
 - Display UI code is partially done but disabled
 
 ## Log
+### 2025-01-26
+- Studied Zimodem and tcpser source code for flow control implementation
+- Implemented proper hardware flow control (RTS/CTS):
+  - Added 256-byte circular TX buffer with backpressure handling
+  - Added `canSendToComputer()` to check RTS from computer before sending
+  - Added `txEnqueue()`/`txDequeue()` for buffered, flow-controlled writes
+  - Added `updateCtsOutput()` to assert/deassert CTS based on RX buffer
+  - Added `serviceTxBuffer()` for main loop integration
+  - Added AT&K0/AT&K3 commands to disable/enable flow control
+- Flow control enabled by default for safety at high speeds
+- Created FLOWCONTROL_IMPL.md with detailed implementation notes
+
 ### 2025-01-25
 - Cloned repo, analyzed code
 - Identified 5 major issues causing freezing
 - Created fix/buffer-stability branch with initial fixes
+- Created DiagnosticTest sketch for signal testing
+- Tested all DTE/DCE signals with multimeter - all working!
+- Discovered signals are inverted (normal for RS-232 level shifter)
+- Fixed pin directions: DCD now OUTPUT, DTR now INPUT
+- Fixed DCD signal routing (was going to wrong pin)
+- Phil tested: **BBS login at 19200 baud - STABLE!** 🎉
+- Next: Test Knights of the Sky game

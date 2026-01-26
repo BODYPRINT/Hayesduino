@@ -410,7 +410,8 @@ void loop()
 
 	modem.processData(&client, &myLogFile);
 
-	//digitalWrite(DCE_RTS, HIGH);
+	// Service flow control: drain TX buffer and update CTS to computer
+	modem.serviceTxBuffer();
 
 #if USE_DISPLAY
   //Test for touch screen a few times a second

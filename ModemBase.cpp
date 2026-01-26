@@ -45,6 +45,147 @@ int ModemBase::getString(EthernetClient *client, char *buffer, int maxLength)
 	return counter;
 }
 
+// =============================================================================
+// HARDWARE FLOW CONTROL IMPLEMENTATION
+// Based on Zimodem's proven approach: buffered output with RTS/CTS checking
+// =============================================================================
+
+// Check if the computer's RTS signal allows us to send data
+// Signal is INVERTED by RS-232 level shifter: LOW = asserted (ready)
+bool ModemBase::canSendToComputer(void) {
+	if (!_hwFlowControl) {
+		return true;  // Flow control disabled, always allowed
+	}
+	
+	// DCE_CTS (pin 22) is actually RTS FROM the computer (naming is confusing)
+	// With inversion: LOW = computer is ready to receive
+	return (digitalRead(DCE_CTS) == LOW);
+}
+
+// Calculate available space in the TX buffer
+int ModemBase::txBufferSpace(void) {
+	if (_txTail >= _txHead) {
+		return TX_BUFFER_SIZE - (_txTail - _txHead) - 1;
+	}
+	return _txHead - _txTail - 1;
+}
+
+// Add a byte to the TX buffer, blocking if necessary
+// This is the core of flow control - it respects backpressure
+void ModemBase::txEnqueue(uint8_t c) {
+	// Fast path: if buffer is empty and we can send, write directly
+	if (_txHead == _txTail && canSendToComputer()) {
+		if (_serial->availableForWrite() > 0) {
+			_serial->write(c);
+			return;
+		}
+	}
+	
+	// Slow path: buffer the byte and wait for space
+	unsigned long startTime = millis();
+	while (txBufferSpace() < 1) {
+		txDequeue();  // Try to drain some bytes
+		
+		// Timeout after 5 seconds to prevent permanent lockup
+		if (millis() - startTime > 5000) {
+			// Force write - something is very wrong
+			_serial->write(c);
+			return;
+		}
+		
+		// Brief yield to allow other processing
+		delayMicroseconds(100);
+	}
+	
+	// Add to buffer
+	_txBuffer[_txTail] = c;
+	_txTail = (_txTail + 1) & TX_BUFFER_MASK;
+}
+
+// Drain the TX buffer when flow control allows
+void ModemBase::txDequeue(void) {
+	// Nothing to send?
+	if (_txHead == _txTail) return;
+	
+	// Flow control blocking us?
+	if (!canSendToComputer()) return;
+	
+	// Send as many bytes as the serial port can accept
+	while (_txHead != _txTail && canSendToComputer()) {
+		if (_serial->availableForWrite() <= 0) break;
+		
+		_serial->write(_txBuffer[_txHead]);
+		_txHead = (_txHead + 1) & TX_BUFFER_MASK;
+	}
+}
+
+// Update CTS output to the computer based on our receive buffer state
+// This tells the computer whether we can accept more data
+void ModemBase::updateCtsOutput(void) {
+	if (!_hwFlowControl) {
+		// Flow control disabled, always allow
+		digitalWrite(DCE_RTS, LOW);  // Assert CTS (inverted: LOW = active)
+		return;
+	}
+	
+	int rxUsed = _serial->available();  // Bytes waiting in RX buffer
+	
+	if (rxUsed > RX_FLOW_STOP_THRESHOLD) {
+		// Buffer getting full, tell computer to stop
+		if (_ctsToComputerState) {
+			digitalWrite(DCE_RTS, HIGH);  // De-assert CTS (inverted: HIGH = stop)
+			_ctsToComputerState = false;
+		}
+	} else if (rxUsed < RX_FLOW_START_THRESHOLD) {
+		// Buffer has space, allow computer to send
+		if (!_ctsToComputerState) {
+			digitalWrite(DCE_RTS, LOW);  // Assert CTS (inverted: LOW = active)
+			_ctsToComputerState = true;
+		}
+	}
+	// Hysteresis: if between thresholds, maintain current state
+}
+
+// Public: call from main loop to service the TX buffer
+void ModemBase::serviceTxBuffer(void) {
+	txDequeue();
+	updateCtsOutput();
+}
+
+// Public: enable/disable hardware flow control
+void ModemBase::setHwFlowControl(bool enabled) {
+	_hwFlowControl = enabled;
+	if (!enabled) {
+		// Immediately assert CTS when disabling flow control
+		digitalWrite(DCE_RTS, LOW);
+		_ctsToComputerState = true;
+	}
+}
+
+bool ModemBase::getHwFlowControl(void) {
+	return _hwFlowControl;
+}
+
+// Public: force flush the TX buffer with timeout
+void ModemBase::flushTxBuffer(void) {
+	unsigned long startTime = millis();
+	while (_txHead != _txTail) {
+		txDequeue();
+		if (millis() - startTime > 5000) break;  // Timeout
+	}
+	_serial->flush();
+}
+
+// Bulk write override for efficiency
+size_t ModemBase::write(const uint8_t *buffer, size_t size) {
+	for (size_t i = 0; i < size; i++) {
+		txEnqueue(buffer[i]);
+	}
+	return size;
+}
+
+// =============================================================================
+
 
 int ModemBase::available(void) { if(_serial) return _serial->available(); 
 #if DEBUG == 1
@@ -66,11 +207,16 @@ void ModemBase::flush(void) { if(_serial) _serial->flush();
 lggr.println(F("No serial!"));
 #endif
 }
-size_t ModemBase::write(uint8_t var) { if(_serial) return _serial->write(var); 
+size_t ModemBase::write(uint8_t var) { 
+	if(_serial) {
+		txEnqueue(var);  // Use flow-controlled buffer instead of direct write
+		return 1;
+	}
 #if DEBUG == 1
-lggr.println(F("No serial!")); 
+	lggr.println(F("No serial!")); 
 #endif
-return 0; }
+	return 0; 
+}
 
 void ModemBase::resetCommandBuffer(bool forceReset)
 {
@@ -79,6 +225,12 @@ void ModemBase::resetCommandBuffer(bool forceReset)
 
 ModemBase::ModemBase()
 {
+	// Initialize flow control state FIRST (before any I/O)
+	_txHead = 0;
+	_txTail = 0;
+	_hwFlowControl = true;  // Enable by default - safer for high speeds
+	_ctsToComputerState = true;
+	
 	// Pin directions for Arduino as DCE (modem)
 	// Note: Signal names in code are confusing - see FLOWCONTROL_FIX.md
 	
@@ -245,6 +397,8 @@ void ModemBase::begin(                                  //Begin ModemBase Functi
 	//print(F("S90=")); println((int)_isDcdInverted);
 #else
 	println(F("HAYESDUINO EXTENDED SET READY."));
+	print(F("Flow Control: "));
+	println(_hwFlowControl ? F("RTS/CTS (AT&K3)") : F("OFF (AT&K0)"));
 #endif
 
 #if DEBUG == 1
@@ -1059,6 +1213,34 @@ void ModemBase::processCommandBuffer(EthernetClient *client)
 #if DEBUG == 1
 			lggr.println("X2 - UNUSED");
 #endif
+		}
+
+		// === Flow Control Commands ===
+		// AT&K0 - Disable flow control
+		// AT&K3 - Enable RTS/CTS hardware flow control (default)
+		// AT&K? - Query flow control status
+		if(strstr(_commandBuffer, ("&K0")) != NULL)
+		{
+			setHwFlowControl(false);
+			_serial->println(F("FLOW CONTROL OFF"));
+#if DEBUG == 1
+			lggr.println("&K0 - Flow control disabled");
+#endif
+		}
+
+		if(strstr(_commandBuffer, ("&K3")) != NULL)
+		{
+			setHwFlowControl(true);
+			_serial->println(F("FLOW CONTROL RTS/CTS"));
+#if DEBUG == 1
+			lggr.println("&K3 - RTS/CTS flow control enabled");
+#endif
+		}
+
+		if(strcmp(_commandBuffer, ("AT&K?")) == 0)
+		{
+			_serial->print(F("&K="));
+			_serial->println(_hwFlowControl ? F("3 (RTS/CTS)") : F("0 (OFF)"));
 		}
 
 		char *currentS;
