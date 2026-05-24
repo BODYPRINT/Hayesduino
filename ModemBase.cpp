@@ -30,18 +30,19 @@ int ModemBase::getString(EthernetClient *client, char *buffer, int maxLength)
 	char counter = 0;
 	char c;
 
-	while(client->available() && counter++ < maxLength)
+	while(client->available() && counter < maxLength)
 	{
 		c = client->read();
 		_serial->print(c);
 		buffer[counter] = c;
 		if(c == '\n')
 		{
-			buffer[counter+1] = '\0';
+			buffer[counter] = '\0';
 			break;
 		}
+		counter++;
 	}
-	
+
 	return counter;
 }
 
@@ -74,7 +75,7 @@ return 0; }
 
 void ModemBase::resetCommandBuffer(bool forceReset)
 {
-	memset(_commandBuffer, 0, strlen(_commandBuffer));
+	memset(_commandBuffer, 0, sizeof(_commandBuffer));
 }
 
 ModemBase::ModemBase()
@@ -788,7 +789,15 @@ void ModemBase::processCommandBuffer(EthernetClient *client)
 
 	if(strcmp(_commandBuffer, ("AT/")) == 0)                //Repeat last command
 	{
-		strcpy(_commandBuffer, _lastCommandBuffer);
+		if(_lastCommandBuffer[0] == '\0')
+		{
+			_serial->println(F("NO PREVIOUS COMMAND"));
+			return;
+		}
+		else
+		{
+			strcpy(_commandBuffer, _lastCommandBuffer);
+		}
 	}
 
 	if(strcmp(_commandBuffer, ("ATZ")) == 0)                //Reset settings to startup values
@@ -915,36 +924,14 @@ void ModemBase::processCommandBuffer(EthernetClient *client)
 
 		digitalWrite(DCE_RTS, LOW);
 	}
-	else if(strcmp(_commandBuffer, ("ATD")) == 0)           //Dial Outs
+	// === DIAL COMMANDS ===
+	// Order matters: address book digits (ATD0-ATD9) must be checked BEFORE
+	// ATDT/ATDP prefixes, otherwise ATDT0-ATDT9 get misinterpreted.
+
+	else if(strlen(_commandBuffer) == 4 &&
+	        strncmp(_commandBuffer, ("ATD"), 3) == 0)          // ATD0 through ATD9
 	{
-		////_isConnected = true;
-	}
-  else if(strncmp(_commandBuffer, ("ATDT "), 5) == 0 ||         //Check for valid dial out commands.
-          strncmp(_commandBuffer, ("ATDP "), 5) == 0 ||
-          strncmp(_commandBuffer, ("ATD "), 4) == 0)            
-  {
-    if(onDialout != NULL)
-    {
-      onDialout(strstr(_commandBuffer, " ") + 1, this);         //This is the dialout number or address
-    }
-    else
-    {
-      println(F("onDialout is null"));
-    }
-  }
-  else if(strncmp(_commandBuffer, ("ATDT"), 4) == 0)            
-  {
-    if(onDialout != NULL)
-    {
-      onDialout(strstr(_commandBuffer, "ATDT") + 4, this);
-    }
-    else
-    {
-      println(F("onDialout is null"));
-    }
-  }
-	else if(strncmp(_commandBuffer, ("ATD"), 3) == 0)
-	{
+		// Address book dial: dial the stored hostname:port for slot 0-9
 		if(onDialout != NULL)
 		{
 			switch(_commandBuffer[3])
@@ -961,6 +948,30 @@ void ModemBase::processCommandBuffer(EthernetClient *client)
 			case '9': onDialout(getAddressBook(ADDRESS_BOOK_9), this); break;
 			}
 		}
+	}
+	else if(strncmp(_commandBuffer, ("ATDT"), 4) == 0)        // ATDT or ATDT xxx
+	{
+		// Tone dial: extract hostname starting after "ATDT" (skip space if present)
+		char *dialStr = _commandBuffer + 4;
+		if(*dialStr == ' ') dialStr++;
+		if(onDialout != NULL && *dialStr != '\0')
+			onDialout(dialStr, this);
+		else
+			println(F("onDialout is null or empty"));
+	}
+	else if(strncmp(_commandBuffer, ("ATDP"), 4) == 0)        // ATDP or ATDP xxx
+	{
+		// Pulse dial: same as tone dial, just different prefix
+		char *dialStr = _commandBuffer + 4;
+		if(*dialStr == ' ') dialStr++;
+		if(onDialout != NULL && *dialStr != '\0')
+			onDialout(dialStr, this);
+		else
+			println(F("onDialout is null or empty"));
+	}
+	else if(strcmp(_commandBuffer, ("ATD")) == 0)             // Bare ATD — do nothing
+	{
+		// No-op: bare ATD with no digits or hostname
 	}
 	else if((strcmp(_commandBuffer, ("ATH0")) == 0          //Hang up
 		|| strcmp(_commandBuffer, ("ATH")) == 0))
@@ -1588,12 +1599,16 @@ void ModemBase::processData(EthernetClient *cl, File *myLogFile)
 	//if(digitalRead(DCE_CTS) == LOW) Serial.write("::DCE_CTS is low::");
 	while(_serial->available())
 	{
+#if DEBUG == 1
 		Serial.write("::available::");
+#endif
 		//digitalWrite(DCE_RTS, HIGH);
 		if(_isCommandMode)
 		{
 			char inbound = toupper(_serial->read());
+#if DEBUG == 1
 			Serial.write(inbound);
+#endif
 			if(_echoOn && inbound != _S2_escapeCharacter)
 			{
 				_serial->write(inbound);
@@ -1652,7 +1667,8 @@ void ModemBase::processData(EthernetClient *cl, File *myLogFile)
 				if(!_isCommandMode)
 				{
 					int result = cl->write(inbound);
-					myLogFile->write(inbound);
+					if(myLogFile)
+						myLogFile->write(inbound);
 					if(result != 1) 
 					{
 						println();

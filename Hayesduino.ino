@@ -1,4 +1,4 @@
- /***********************************************
+/***********************************************
 HAYESDUINO PROJECT - COPYRIGHT 2013, PAYTON BYRD
 
 Project homepage: http://hayesduino.codeplex.com
@@ -37,7 +37,14 @@ License: http://hayesduino.codeplex.com/license
 #include "EEPROM.h"
 #include "HardwareSerial.h"
 
+// SD Card Logging — disabled: incomplete/non-functional.
+// SD.begin() was commented out so SD.open() never succeeds, and writes go to garbage.
+// To re-enable: uncomment SD.begin(4) below, add proper error handling, and set USE_SD_LOGGING 1.
+#define USE_SD_LOGGING 0
+
+#if USE_SD_LOGGING
 #include <SD.h>
+#endif
 
 #if DEBUG == 1 && !defined(__UNO__)
 #include "Logger.h"
@@ -68,7 +75,9 @@ ModemBase modem;
 EthernetClient client;
 EthernetServer EthServer(PORT_NUMER);
 
+#if USE_SD_LOGGING
 File myLogFile;
+#endif
 
 int currentClient = MAX_SOCK_NUM;
 
@@ -87,41 +96,42 @@ void disconnectClient(EthernetClient *client)
 {
 	currentClient = MAX_SOCK_NUM;
 	if(client) client->stop();
+#if USE_SD_LOGGING
 	myLogFile.flush();
 	myLogFile.close();
+#endif
 }
 
 void dialout(char * host, ModemBase *modm)              //Take 2 - spoof intercept here instead
 {
 	char* index;
 	uint16_t port = PORT_NUMER;
-  String hostname = String(host);
-  String spoofNumber;
-  char hostnamebuffer[81];
+	char hostnamebuffer[81];
+	char spoofbuf[91];
 
-	for(int i=0; i<81; ++i) hostnamebuffer[i] = '\0';
-  
-  for(byte i=0; i<10; i++)                             //Spoof loops
-  {
-    spoofNumber=getAddressBook(SPOOF_START + (i * SPOOF_LENGTH));
-    if (hostname == spoofNumber)
-    {
-      hostname = getAddressBook(ADDRESS_BOOK_START + (i * ADDRESS_BOOK_LENGTH));  //Replace the number with the address
-      strcpy(host, hostname.c_str());
-//      modm->println((String)"Spoofed full address = " + host);      //Check we have the spoofed address
-    }
-  }
-  
+	memset(hostnamebuffer, 0, sizeof(hostnamebuffer));
+
+	for(byte i=0; i<10; i++)                             //Spoof loops
+	{
+		strcpy(spoofbuf, getAddressBook(SPOOF_START + (i * SPOOF_LENGTH)));
+		if (strcmp(host, spoofbuf) == 0)
+		{
+			strcpy(host, getAddressBook(ADDRESS_BOOK_START + (i * ADDRESS_BOOK_LENGTH)));  //Replace the number with the address
+//			modm->println((String)"Spoofed full address = " + host);      //Check we have the spoofed address
+		}
+	}
+
 //  modm->println("TEST");
 //  modm->println(strstr(host, ":"));
 
 	if((index = strstr(host, ":")) != NULL)
 	{
 		index[0] = '\0';
-		hostname = String(host);
 		port = atoi(index + 1);
-//    modm->println((String)"New hostname = " + hostname + "  - port = " + port);      //Check we have the spoofed address and port
+//    modm->println((String)"New hostname = " + String(host) + "  - port = " + port);
 	}
+
+	strcpy(hostnamebuffer, host);
 
 	client = EthernetClient();
 
@@ -130,8 +140,6 @@ void dialout(char * host, ModemBase *modm)              //Take 2 - spoof interce
 //		hostname = "qlink.lyonlabs.org";
 //		port = 5190;
 //	}
-
-	hostname.toCharArray(hostnamebuffer, sizeof(hostnamebuffer), 0U);
 
 	int ret = 0;
 	DNSClient dns;
@@ -145,7 +153,7 @@ void dialout(char * host, ModemBase *modm)              //Take 2 - spoof interce
 		//modm->print(F("connecting to: "));
 		//remote_addr.printTo(*modm);
 		//modm->println();
-    
+
 		if(client.connect(remote_addr, port))
 		{
 			currentClient = client.getSock();
@@ -197,11 +205,13 @@ void setup()
 	modem.begin(&Serial1, &disconnectClient, &dialout);
 #endif
 
+#if USE_SD_LOGGING
 	//if(!SD.begin(4))
 	//{
 	//	Serial.println("Could not initialize SD card.  FREEZING.");
 	//	//while(true);
 	//}
+#endif
 
 
 	byte usedDHCP = 0;
@@ -341,11 +351,13 @@ void loop()
 
 			client.getRemoteIP(remoteIP);
 
+#if USE_SD_LOGGING
 			myLogFile = SD.open("bbs.log", FILE_WRITE);
 			myLogFile.print(remoteIP[0]); myLogFile.print('.');
 			myLogFile.print(remoteIP[1]); myLogFile.print('.');
 			myLogFile.print(remoteIP[2]); myLogFile.print('.');
 			myLogFile.print(remoteIP[3]); myLogFile.print('\n');
+#endif
 
 			modem.connect(&client);
 
@@ -354,7 +366,9 @@ void loop()
 				client.println(".");
 			}
 			client.println(F("CONNECTING TO SYSTEM."));
+#if USE_SD_LOGGING
 			myLogFile.println(F("CONNECTING TO SYSTEM."));
+#endif
 		}
 	} 
 	
@@ -374,7 +388,9 @@ void loop()
 			inbound = client.read();
 
 			modem.write(inbound);
+#if USE_SD_LOGGING
 			myLogFile.write(inbound);
+#endif
 			Serial.write(inbound);
 		}  
 		else if(!modem.getIsCommandMode() && client.available() == 0)
@@ -403,7 +419,11 @@ void loop()
 	//	digitalWrite(DTE_RTS, LOW);
 	//}
 
+#if USE_SD_LOGGING
 	modem.processData(&client, &myLogFile);
+#else
+	modem.processData(&client, NULL);
+#endif
 
 	//digitalWrite(DCE_RTS, HIGH);
 

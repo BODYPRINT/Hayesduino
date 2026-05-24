@@ -16,6 +16,8 @@ License: http://hayesduino.codeplex.com/license
 #ifndef _MODEMBASE_h
 #define _MODEMBASE_h
 #include <Stream.h>
+// SD logging is disabled (see USE_SD_LOGGING in Hayesduino.ino).
+// Include SD.h here only for the File type used in processData() signature.
 #include <SD.h>
 #include "EthernetClient.h"
 
