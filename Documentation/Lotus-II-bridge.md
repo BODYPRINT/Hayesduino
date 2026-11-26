@@ -95,6 +95,11 @@ guard times. The Lotus modem protocol escapes plus signs in binary frames.
 
 ## Build from source
 
+To install the already compiled image, use the
+[no-IDE upload quick start](../firmware/mega2560/README.md#easiest-upload-no-ide-or-compilation).
+It needs Arduino CLI and the AVR board package, with no Python or sketch
+libraries. The steps below are only needed to rebuild or modify the firmware.
+
 The tested toolchain is Arduino CLI 1.6.0, Arduino AVR core 1.8.6, Ethernet
 1.1.2 and SD 1.3.0. Python 3.8 or later runs the build helper.
 

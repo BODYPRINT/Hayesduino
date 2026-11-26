@@ -7,6 +7,7 @@ shifted-pointer completion condition.
 
 - [Changes, build/upload instructions, validation and known limits](Documentation/Lotus-II-bridge.md)
 - [Tested application-only Mega 2560 firmware](firmware/mega2560/README.md)
+- [Upload the prebuilt firmware without the Arduino IDE](firmware/mega2560/README.md#easiest-upload-no-ide-or-compilation)
 - Build: `python tools/build_firmware.py --install-deps`
 - Host tests: `python tools/test_bridge.py`
 
