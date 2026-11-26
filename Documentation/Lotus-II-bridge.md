@@ -182,6 +182,14 @@ firmware-initiated hang-up. The call was later ended deliberately to test a
 direct connection. Its final queue high water was 63/1024 bytes; UART high
 water was 5/255 bytes.
 
+The user subsequently confirmed they were using the Lotus
+`Lotus2-SAGA-r5-modem-fix1` build during testing; the installed game files on
+both machines were not independently hashed. The later fix2 game package
+adds repeated opening-handshake signals to tolerate a missed initial signal.
+Fix1 already includes the Fast RAM relocation correction. Fix2 does not
+change the race packet protocol, so this distinction does not invalidate
+the observed in-race firmware failure or its recovery with v4.
+
 | Stage | MiSTer valid packets | Vampire valid packets | Duration | Max packet gap, MiSTer / Vampire |
 | --- | ---: | ---: | --- | --- |
 | 0007 | 9,141 | 9,504 | 6m 34s | 73 / 82 ms |
