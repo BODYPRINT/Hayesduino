@@ -224,6 +224,7 @@ void ModemBase::begin(                                  //Begin ModemBase Functi
 	_isCommandMode = true;
 	_isConnected = false;
 	_isRinging = false;
+	_escapeCount = 0;
 
 	loadDefaults();                                       //Load Modem Values 
 
@@ -311,6 +312,8 @@ void ModemBase::disconnect(EthernetClient *client)
 
 	_isCommandMode = true;
 	_isConnected = false;
+	_isRinging = false;
+	_escapeCount = 0;
 
 	// TODO - According to http://totse2.net/totse/en/technology/telecommunications/trm.html
 	//		  The BBS should detect <CR><LF>NO CARRIER<CR><LF> as a dropped carrier sequences.
@@ -335,6 +338,12 @@ void ModemBase::disconnect(EthernetClient *client)
 	digitalWrite(DCE_DTR, toggleCarrier(false));
 
 	//delay(5000);
+}
+
+void ModemBase::carrierLost(EthernetClient *client)
+{
+	disconnect(client);
+	printResponse("3", F("NO CARRIER"));
 }
 
 void ModemBase::writeAddressBook(uint16_t address, char * host)
@@ -1520,11 +1529,12 @@ void ModemBase::processCommandBuffer(EthernetClient *client)
 
 void ModemBase::connect(EthernetClient *client)
 {
+	_escapeCount = 0;
 	_isConnected = _isRinging = true;
 
 	if(_S0_autoAnswer != 0) 
 	{
-		strcpy(_commandBuffer, (const char*)F("ATA\n"));
+		strcpy(_commandBuffer, "ATA");
 		processCommandBuffer(client);
 	}
 	else
@@ -1541,6 +1551,7 @@ void ModemBase::connect(EthernetClient *client)
 
 void ModemBase::connectOut()
 {
+	_escapeCount = 0;
 	if(_verboseResponses)
 	{
 		_serial->print(F("CONNECT "));
@@ -1592,94 +1603,78 @@ void ModemBase::connectOut()
 	_isRinging = false;
 }
 
-void ModemBase::processData(EthernetClient *cl, File *myLogFile)
+int ModemBase::availableForWrite(void)
+{
+	return _serial ? _serial->availableForWrite() : 0;
+}
+
+void ModemBase::processData(EthernetClient *cl, File *myLogFile, W5100Bridge *bridge)
 {
 	digitalWrite(DCE_RTS, LOW);
-	//if(digitalRead(DCE_CTS) == HIGH) Serial.write("::DCE_CTS is high::");
-	//if(digitalRead(DCE_CTS) == LOW) Serial.write("::DCE_CTS is low::");
-	while(_serial->available())
+	if(!_isCommandMode)
 	{
-#if DEBUG == 1
-		Serial.write("::available::");
-#endif
-		//digitalWrite(DCE_RTS, HIGH);
-		if(_isCommandMode)
+		if(!_isConnected)
+			return;
+
+		// Keep each pass short so the loop can service TCP in both directions.
+		bridge->noteSerialAvailable(_serial->available());
+		if(bridge->failure()) return;
+		uint8_t length = 0;
+		while(length < 32 && bridge->availableForWrite() && _serial->available())
 		{
-			char inbound = toupper(_serial->read());
-#if DEBUG == 1
-			Serial.write(inbound);
-#endif
-			if(_echoOn && inbound != _S2_escapeCharacter)
-			{
+			if(_echoOn && !_serial->availableForWrite()) break;
+			uint8_t inbound = _serial->read();
+			if(_echoOn)
 				_serial->write(inbound);
-			}
 			if(inbound == _S2_escapeCharacter) _escapeCount++;
 			else _escapeCount = 0;
 			if(_escapeCount == 3)
 			{
 				_escapeCount = 0;
+				_isCommandMode = true;
+				break;
+			}
+			bridge->enqueue(inbound);
+			++length;
+			if(myLogFile) myLogFile->write(inbound);
+		}
+		if(_isCommandMode)
+			printOK();
+		return;
+	}
 
-				printOK();
-			}
-			if(inbound == _S5_bsCharacter)
-			{
-				if(strlen(_commandBuffer) > 0)
-				{
-					_commandBuffer[strlen(_commandBuffer) - 1] = '\0';
-				}
-			}
-			else if(inbound != '\r' && inbound != '\n' && inbound != _S2_escapeCharacter)
-			{
-				_commandBuffer[strlen(_commandBuffer)] = inbound;
-			}
-			else if(_commandBuffer[0] == 'A' && _commandBuffer[1] == 'T')
-			{
-#if DEBUG == 1
-				lggr.print(F("Processing command "));
-				lggr.println(_commandBuffer);
-#endif
-				processCommandBuffer(cl);
-			}
-			else
-			{
-				memset(_commandBuffer, 0, sizeof(_commandBuffer));
-			}
+	while(_isCommandMode && _serial->available())
+	{
+		char inbound = toupper(_serial->read());
+		if(_echoOn && inbound != _S2_escapeCharacter)
+			_serial->write(inbound);
+		if(inbound == _S2_escapeCharacter) _escapeCount++;
+		else _escapeCount = 0;
+		if(_escapeCount == 3)
+		{
+			_escapeCount = 0;
+			printOK();
+		}
+		size_t length = strlen(_commandBuffer);
+		if(inbound == _S5_bsCharacter)
+		{
+			if(length)
+				_commandBuffer[length - 1] = '\0';
+		}
+		else if(inbound != '\r' && inbound != '\n' && inbound != _S2_escapeCharacter)
+		{
+			if(length < sizeof(_commandBuffer) - 1)
+				_commandBuffer[length] = inbound;
+		}
+		else if(_commandBuffer[0] == 'A' && _commandBuffer[1] == 'T')
+		{
+			processCommandBuffer(cl);
 		}
 		else
 		{
-			if(_isConnected)
-			{
-				char inbound = _serial->read();
-				if(_echoOn) _serial->write(inbound);
-				if(inbound == _S2_escapeCharacter) _escapeCount++;
-				else _escapeCount = 0;
-				if(_escapeCount == 3)
-				{
-					_escapeCount = 0;
-					_isCommandMode = true;
-
-					if(!_verboseResponses)    
-						_serial->println(F("0"));
-					else
-						_serial->println(F("OK"));
-				}
-
-				if(!_isCommandMode)
-				{
-					int result = cl->write(inbound);
-					if(myLogFile)
-						myLogFile->write(inbound);
-					if(result != 1) 
-					{
-						println();
-						print("write error: ");
-						println(cl->getWriteError());
-					}
-				}
-			}
+			resetCommandBuffer(false);
 		}
 	}
-	//digitalWrite(DCE_RTS, LOW);
 }
 
 void ModemBase::setLineSpeed(void)

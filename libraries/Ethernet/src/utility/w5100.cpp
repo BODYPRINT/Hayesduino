@@ -71,26 +71,22 @@ void W5100Class::init(void)
 
 uint16_t W5100Class::getTXFreeSize(SOCKET s)
 {
-  uint16_t val=0, val1=0;
-  do {
-    val1 = readSnTX_FSR(s);
-    if (val1 != 0)
-      val = readSnTX_FSR(s);
-  } 
-  while (val != val1);
-  return val;
+  for (uint8_t attempt = 0; attempt < 8; ++attempt) {
+    const uint16_t size = readSnTX_FSR(s);
+    if (size == readSnTX_FSR(s))
+      return size;
+  }
+  return 0;
 }
 
 uint16_t W5100Class::getRXReceivedSize(SOCKET s)
 {
-  uint16_t val=0,val1=0;
-  do {
-    val1 = readSnRX_RSR(s);
-    if (val1 != 0)
-      val = readSnRX_RSR(s);
-  } 
-  while (val != val1);
-  return val;
+  for (uint8_t attempt = 0; attempt < 8; ++attempt) {
+    const uint16_t size = readSnRX_RSR(s);
+    if (size == readSnRX_RSR(s))
+      return size;
+  }
+  return 0;
 }
 
 
@@ -238,10 +234,12 @@ uint16_t W5100Class::read(uint16_t _addr, uint8_t *_buf, uint16_t _len)
   return _len;
 }
 
-void W5100Class::execCmdSn(SOCKET s, SockCMD _cmd) {
-  // Send command to socket
+bool W5100Class::execCmdSn(SOCKET s, SockCMD _cmd) {
   writeSnCR(s, _cmd);
-  // Wait for command to complete
-  while (readSnCR(s))
-    ;
+  const unsigned long started = millis();
+  while (readSnCR(s)) {
+    if (millis() - started >= 100)
+      return false;
+  }
+  return true;
 }

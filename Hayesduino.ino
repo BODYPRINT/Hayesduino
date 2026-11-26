@@ -74,6 +74,7 @@ byte mac[6];
 ModemBase modem; 
 EthernetClient client;
 EthernetServer EthServer(PORT_NUMER);
+W5100Bridge bridge;
 
 #if USE_SD_LOGGING
 File myLogFile;
@@ -92,8 +93,40 @@ char * getAddressBook(uint16_t address)                    //Create local versio
   return result;
 }
 
+void logTransport()
+{
+#ifndef __UNO__
+	if(!bridge.failure()) bridge.capture();
+	const W5100Bridge::Snapshot &s = bridge.snapshot();
+	Serial.print(F("BRIDGE end=")); Serial.print(bridge.failure() ? bridge.failure() : "hangup");
+	Serial.print(F(" sock=")); Serial.print(bridge.socket());
+	Serial.print(F(" SR=")); Serial.print(s.status, HEX);
+	Serial.print(F(" IR=")); Serial.print(s.interrupts, HEX);
+	Serial.print(F(" CR=")); Serial.print(s.command, HEX);
+	Serial.print(F(" TX_FSR=")); Serial.print(s.free);
+	Serial.print(F(" TX_RD=")); Serial.print(s.txRead, HEX);
+	Serial.print(F(" TX_WR=")); Serial.print(s.txWrite, HEX);
+	Serial.print(F(" RX_RSR=")); Serial.print(s.rxSize);
+	Serial.print(F(" RX_RD=")); Serial.print(s.rxRead, HEX);
+	Serial.print(F(" RX_WR=")); Serial.print(s.rxWrite, HEX);
+	Serial.print(F(" queued=")); Serial.print(bridge.queued());
+	Serial.print(F(" qmax=")); Serial.print(bridge.highWater());
+	Serial.print(F(" uartmax=")); Serial.print(bridge.serialHighWater());
+	Serial.print(F(" sent=")); Serial.print(bridge.sent());
+	Serial.print(F(" received=")); Serial.print(bridge.received());
+	Serial.print(F(" pointer_complete=")); Serial.println(bridge.pointerCompletions());
+	Serial.print(F("BRIDGE pointer_adjusted=")); Serial.println(bridge.adjustedCompletions());
+	Serial.print(F("BRIDGE flight_len=")); Serial.print(bridge.flightLength());
+	Serial.print(F(" flight_end=")); Serial.print(bridge.flightEnd(), HEX);
+	Serial.print(F(" pending_cmd=")); Serial.print(bridge.pendingCommand(), HEX);
+	Serial.print(F(" send_age_ms=")); Serial.println(bridge.sendAge());
+#endif
+}
+
 void disconnectClient(EthernetClient *client)
 {
+	logTransport();
+	bridge.reset();
 	currentClient = MAX_SOCK_NUM;
 	if(client) client->stop();
 #if USE_SD_LOGGING
@@ -157,6 +190,7 @@ void dialout(char * host, ModemBase *modm)              //Take 2 - spoof interce
 		if(client.connect(remote_addr, port))
 		{
 			currentClient = client.getSock();
+			bridge.begin(currentClient);
 			modm->connectOut();
 		}
 		else
@@ -170,7 +204,6 @@ void dialout(char * host, ModemBase *modm)              //Take 2 - spoof interce
 		modm->println(hostnamebuffer);
 	}
 
-	delay(1000);
 }
 
 void setup()
@@ -195,7 +228,7 @@ void setup()
 	digitalWrite(4, HIGH);
 #ifndef __UNO__
 	if(Serial) Serial.begin(115200);
-	Serial.println("Initialized serial.");
+	Serial.println(F("Hayesduino Lotus II async bridge v4"));
 #endif
 
 #ifdef __UNO__
@@ -301,128 +334,69 @@ void loop()
   }
   Debug(false); //Display touch information
 #endif
+	// Server housekeeping and its legacy synchronous writes must not run on
+	// an active data socket. The bridge owns SEND/RECV until hang-up.
+	if(currentClient == MAX_SOCK_NUM)
+	{
+		EthernetClient incoming = EthServer.connected();
+		if(incoming)
+		{
+			client = incoming;
+			currentClient = client.getSock();
+			bridge.begin(currentClient);
+			modem.connect(&client);
+		}
+	}
+
 	if(currentClient != MAX_SOCK_NUM)
 	{
-		client = EthernetClient(currentClient);
-
-		if(modem.getIsConnected() && !client.connected())
+		if(!bridge.poll(millis()))
 		{
-			modem.disconnect(&client);
+			modem.carrierLost(&client);
 			return;
 		}
-
-		//if(!client.connected()) return;
-		//else if(!modem.getIsConnected())
-		//{
-		//	client.println(F("modem in limbo. disconnecting."));
-		//	client.stop();
-		//	currentClient == MAX_SOCK_NUM;
-		//}
-	}
-
-	unsigned char remoteIP[4];
-
-	for(int i=0; i<4; ++i)
-	{
-		if(currentClient < MAX_SOCK_NUM
-			&& i != currentClient 
-			&& EthServer.connected(i))
+#ifndef __UNO__
+		// At most 56 ASCII bytes. Never wait for USB UART space in data mode.
+		// Fields: time, flight length/end, hardware TX_WR/TX_RD, IR, CR, queue.
+		if(bridge.diagnosticPending() && Serial.availableForWrite() >= 60)
 		{
-			EthernetClient *tempClient = new EthernetClient(i);
-
-
-			tempClient->println(F("SYSTEM IS BUSY.  TRY AGAIN LATER."));
-			tempClient->stop();
-			delete tempClient;
+			const W5100Bridge::Snapshot &s = bridge.snapshot();
+			if(bridge.diagnosticIsRecovery()) Serial.print(F("RECOVER "));
+			else Serial.print(F("STALL "));
+			Serial.print(s.time);
+			Serial.print(' '); Serial.print(s.flightLength);
+			Serial.print(' '); Serial.print(s.flightEnd, HEX);
+			Serial.print(' '); Serial.print(s.txWrite, HEX);
+			Serial.print(' '); Serial.print(s.txRead, HEX);
+			Serial.print(' '); Serial.print(s.interrupts, HEX);
+			Serial.print(' '); Serial.print(s.command, HEX);
+			Serial.print(' '); Serial.println(s.queued);
+			bridge.diagnosticTaken();
 		}
-	}
-
-	EthernetClient tempClient;
-	if(
-		(tempClient = EthServer.connected()) && 
-		!modem.getIsConnected()
-		)
-	{
-		delay(1000);
-		if(EthServer.connected(tempClient.getSock()))
-		{
-			client = tempClient;
-			currentClient = client.getSock();
-
-			client.getRemoteIP(remoteIP);
-
-#if USE_SD_LOGGING
-			myLogFile = SD.open("bbs.log", FILE_WRITE);
-			myLogFile.print(remoteIP[0]); myLogFile.print('.');
-			myLogFile.print(remoteIP[1]); myLogFile.print('.');
-			myLogFile.print(remoteIP[2]); myLogFile.print('.');
-			myLogFile.print(remoteIP[3]); myLogFile.print('\n');
 #endif
-
-			modem.connect(&client);
-
-			for(int i = 0; i < 25; ++i)
+		if(!client.connected())
+		{
+			modem.carrierLost(&client);
+			return;
+		}
+		if(!modem.getIsCommandMode())
+		{
+			uint8_t batch[32];
+			int capacity = min(modem.availableForWrite(), (int)sizeof(batch));
+			if(capacity > 0)
 			{
-				client.println(".");
+				int length = bridge.receive(batch, capacity, millis());
+				if(length > 0) modem.write(batch, length);
 			}
-			client.println(F("CONNECTING TO SYSTEM."));
-#if USE_SD_LOGGING
-			myLogFile.println(F("CONNECTING TO SYSTEM."));
-#endif
-		}
-	} 
-	
-
-	if(modem.getIsRinging())
-	{
-		modem.setIsRinging(false);
-	}
-
-	char inbound;
-
-	if(client && client.connected())
-	{
-		if(!modem.getIsCommandMode() && client.available() > 0)
-		{
-			//digitalWrite(DCE_RTS, HIGH);
-			inbound = client.read();
-
-			modem.write(inbound);
-#if USE_SD_LOGGING
-			myLogFile.write(inbound);
-#endif
-			Serial.write(inbound);
-		}  
-		else if(!modem.getIsCommandMode() && client.available() == 0)
-		{
-			//digitalWrite(DCE_RTS, LOW);
-		}
-		else if(modem.getIsCommandMode() && client.available() > 0)
-		{
-			client.println(F("modem is in command mode."));
-			modem.println(F("modem is in command mode."));
 		}
 	}
-	else if(modem.getIsConnected() || 
-		!modem.getIsCommandMode())
-	{
-		delay(5000);
-		modem.disconnect(&client);
-	}
-	else if(!modem.getIsConnected() &&
-		modem.getIsCommandMode())
-	{
-		//digitalWrite(DCE_RTS, LOW);
-	}
-	//else if(digitalRead(DTE_CTS) == HIGH)
-	//{
-	//	digitalWrite(DTE_RTS, LOW);
-	//}
+
+	if(modem.getIsRinging()) modem.setIsRinging(false);
 
 #if USE_SD_LOGGING
-	modem.processData(&client, &myLogFile);
+	modem.processData(&client, &myLogFile, &bridge);
 #else
-	modem.processData(&client, NULL);
+	modem.processData(&client, NULL, &bridge);
 #endif
 
 	//digitalWrite(DCE_RTS, HIGH);

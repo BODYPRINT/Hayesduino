@@ -1,3 +1,19 @@
+# Hayesduino: Lotus II nonblocking W5100 bridge
+
+This branch contains the v4 Mega 2560 / W5100 firmware tested with Lotus II
+and MiSTer at 19200 baud. A queued transport keeps serial and TCP receive
+moving while sends are pending and recovers the recorded missing-SEND_OK /
+shifted-pointer completion condition.
+
+- [Changes, build/upload instructions, validation and known limits](Documentation/Lotus-II-bridge.md)
+- [Tested application-only Mega 2560 firmware](firmware/mega2560/README.md)
+- Build: `python tools/build_firmware.py --install-deps`
+- Host tests: `python tools/test_bridge.py`
+
+The physical relay test progressed through three stages over about 16 minutes,
+with 26 pointer recoveries. Rare damaged Vampire packets remain an open issue;
+see the detailed validation notes before treating the path as byte-perfect.
+
 This project is a fork of the Hayesduino project by Payton Byrd.
 
 What Is It?

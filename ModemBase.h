@@ -20,6 +20,7 @@ License: http://hayesduino.codeplex.com/license
 // Include SD.h here only for the File type used in processData() signature.
 #include <SD.h>
 #include "EthernetClient.h"
+#include "W5100Bridge.h"
 
 #include "Arduino.h"
 #include "DEBUG.h"
@@ -153,6 +154,7 @@ S37 Command options:
      virtual int read(void);
      virtual void flush(void);
      virtual size_t write(uint8_t);
+     int availableForWrite(void) override;
 
 	 void factoryReset(void);
 	 uint32_t getBaudRate(void);
@@ -165,11 +167,12 @@ S37 Command options:
 	 bool getIsCommandMode(void);
 	 int toggleCarrier(boolean isHigh);
 	 void disconnect(EthernetClient *client);
+	 void carrierLost(EthernetClient *client);
 	 void connect(EthernetClient *client);
 	 void connectOut(void);
 
 	 void processCommandBuffer(EthernetClient *client);
-	 void processData(EthernetClient *client, File *myLogFile);
+	 void processData(EthernetClient *client, File *myLogFile, W5100Bridge *bridge);
 	 
 	 void resetToDefaults(void);
 
